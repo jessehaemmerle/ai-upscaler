@@ -5,3 +5,4 @@ pub mod onnx;
 pub mod catalog;
 pub mod paths;
 pub mod setup;
+pub mod engine;

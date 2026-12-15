@@ -14,3 +14,5 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 flate2 = "1"
 tar = "0.4"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "cuda", "tensorrt", "api-31"] }
+rayon = "1"
