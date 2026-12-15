@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/upscaler-core"]
+members = ["crates/upscaler-core", "crates/ki-upscaler"]
 
 [workspace.package]
 version = "0.1.0"

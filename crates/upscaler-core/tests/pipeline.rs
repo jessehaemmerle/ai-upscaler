@@ -227,3 +227,16 @@ fn keeps_subtitles_and_chapters() {
     assert_eq!(subs, 1);
     assert_eq!(j["chapters"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn relative_output_path_works() {
+    // Tests laufen im Crate-Verzeichnis; relative Pfade wie auf der Kommandozeile
+    let input = common::test_video("pipe-rel.mkv", 64, 48, 1.0, "25", 0, &[]);
+    let abs = out_path("pipe-rel-out.mkv");
+    let rel = PathBuf::from("../../target/test-out/pipe-rel-out.mkv");
+    assert!(rel.parent().unwrap().exists());
+    let mut j = job(&input, &rel);
+    j.input = PathBuf::from("../../target/test-videos/pipe-rel.mkv");
+    pipeline::run(&j, &|_p| {}, &AtomicBool::new(false)).unwrap();
+    assert!(abs.exists());
+}

@@ -169,6 +169,8 @@ fn ffmpeg_cmd(args: &[String], log: &Path) -> Result<Command> {
     let logf = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
     let mut c = Command::new("ffmpeg");
     c.args(args).stderr(Stdio::from(logf));
+    // Eigene Prozessgruppe: Strg+C erreicht nur uns; wir beenden ffmpeg geordnet.
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     Ok(c)
 }
 
@@ -184,6 +186,11 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
     if job.segment_frames == 0 {
         bail!("Segmentgröße muss größer als 0 sein");
     }
+    // Absolute Pfade: die concat-Liste löst relative Pfade relativ zu sich selbst auf.
+    let mut owned = job.clone();
+    owned.input = std::path::absolute(&job.input)?;
+    owned.output = std::path::absolute(&job.output)?;
+    let job = &owned;
     progress(Progress::stage(Stage::Preparing, "Video analysieren"));
     let plan = plan(job)?;
     if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&job.input), std::fs::canonicalize(&job.output)) {
@@ -375,6 +382,15 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
         inference?;
         writer_res?;
         let frames = reader_res?;
+        progress(Progress {
+            stage: Stage::Upscaling,
+            done,
+            total: done,
+            resumed_from,
+            fps: 0.0,
+            eta_s: 0.0,
+            message: String::new(),
+        });
         if !dec_status.success() {
             bail!("Dekodieren fehlgeschlagen:\n{}", log_tail(&dec_log));
         }
