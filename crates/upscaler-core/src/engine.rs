@@ -190,9 +190,12 @@ impl Engine {
                 bail!("Modell liefert keine vergrößerte Ausgabe");
             }
         }
-        if engine.tile.is_none() && arch.as_deref() == Some("rrdb") {
-            // RRDB braucht bei 4× sehr viel VRAM – Kacheln halten es unter ~6 GB.
-            engine.tile = Some(512);
+        if arch.as_deref() == Some("rrdb") {
+            // RRDB braucht bei 4× sehr viel VRAM – Kacheln halten den Bedarf in
+            // 12 GB. Sein Rezeptivfeld ist groß: unter 96 px Überlappung werden
+            // Kachelkanten als feste Streifen sichtbar (gemessen).
+            engine.tile.get_or_insert(768);
+            engine.overlap = engine.overlap.max(96);
         }
         Ok(engine)
     }
@@ -262,9 +265,8 @@ impl Engine {
             Some(t) => {
                 let planar = &input.data;
                 let ov = (self.overlap as usize).min(t / 4);
-                let (tw, th) = (t.min(w), t.min(h));
-                let xs = tile_starts(w, tw, ov);
-                let ys = tile_starts(h, th, ov);
+                let (tw, xs) = tile_layout(w, t, ov);
+                let (th, ys) = tile_layout(h, t, ov);
                 let (ow, oh) = (w * s, h * s);
                 let mut acc = vec![0f32; 3 * ow * oh];
                 let mut wsum = vec![0f32; ow * oh];
@@ -344,24 +346,18 @@ impl Engine {
     }
 }
 
-/// Startpositionen fester Kachelgröße `t` mit mindestens `2*ov` Überlappung.
-fn tile_starts(len: usize, t: usize, ov: usize) -> Vec<usize> {
+/// Gleichmäßige Kachelaufteilung einer Achse: so wenige Kacheln wie möglich
+/// (höchstens `t` lang), alle gleich groß (feste Form für TensorRT), mit
+/// mindestens `2*ov` Überlappung. Gibt (Kachellänge, Startpositionen) zurück.
+fn tile_layout(len: usize, t: usize, ov: usize) -> (usize, Vec<usize>) {
     if t >= len {
-        return vec![0];
+        return (len, vec![0]);
     }
-    let stride = (t - 2 * ov).max(1);
-    let mut v = Vec::new();
-    let mut p = 0;
-    loop {
-        if p + t >= len {
-            v.push(len - t);
-            break;
-        }
-        v.push(p);
-        p += stride;
-    }
-    v.dedup();
-    v
+    let core = (t - 2 * ov).max(1);
+    let n = (len - 2 * ov).div_ceil(core).max(2);
+    let tile = (len + (n - 1) * 2 * ov).div_ceil(n).min(t);
+    let starts = (0..n).map(|i| ((i * (len - tile)) as f64 / (n - 1) as f64).round() as usize).collect();
+    (tile, starts)
 }
 
 /// Gewichte entlang einer Achse (Ausgabepixel). An inneren Kachelkanten wird
@@ -421,12 +417,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tile_starts_cover_with_overlap() {
-        assert_eq!(tile_starts(100, 100, 8), vec![0]);
-        let v = tile_starts(150, 64, 16);
-        assert_eq!(v, vec![0, 32, 64, 86]);
-        for pair in v.windows(2) {
-            assert!(pair[0] + 64 >= pair[1] + 32, "Überlappung zu klein");
+    fn tile_layout_is_even_and_overlapping() {
+        assert_eq!(tile_layout(100, 100, 8), (100, vec![0]));
+        // 1080p mit 768er-Kacheln und 96 px Überlappung: 3×2 statt 5×3 Kacheln
+        let (tw, xs) = tile_layout(1920, 768, 96);
+        let (th, ys) = tile_layout(1080, 768, 96);
+        assert_eq!((xs.len(), ys.len()), (3, 2));
+        assert!(tw <= 768 && th <= 768);
+        for (t, v, len) in [(tw, &xs, 1920), (th, &ys, 1080)] {
+            assert_eq!(v[0], 0);
+            assert_eq!(v[v.len() - 1] + t, len);
+            for pair in v.windows(2) {
+                assert!(pair[0] + t >= pair[1] + 2 * 96, "Überlappung zu klein: {v:?} t={t}");
+            }
         }
     }
 

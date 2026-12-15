@@ -54,3 +54,16 @@ fn flat_gray_stays_gray() {
     let avg = out.data.iter().map(|v| *v as f64).sum::<f64>() / out.data.len() as f64;
     assert!((avg - 32768.0).abs() < 2000.0, "Mittelwert {avg}");
 }
+
+#[test]
+fn rrdb_tiles_are_seamless_with_default_overlap() {
+    // Qualitätsmodell wird standardmäßig gekachelt; Überlappung kommt aus der Engine
+    let m = common::onnx_model("RealESRGAN_x4plus.pth", BuildOptions { fp16: false, downscale2x: true });
+    let frame = common::test_frame(320, 192);
+    let full = engine(&m, Some(4096), 0).process(&frame).unwrap();
+    let tiled = engine(&m, Some(288), 32).process(&frame).unwrap(); // 32 wird für RRDB auf das Minimum angehoben
+    let mut d: Vec<u16> = full.data.iter().zip(&tiled.data).map(|(a, b)| a.abs_diff(*b)).collect();
+    d.sort();
+    let (max, p999) = (d[d.len() - 1], d[d.len() * 999 / 1000]);
+    assert!(max < 2 * 257 && p999 < 128, "max {max}, p99.9 {p999} (u16)");
+}
