@@ -43,6 +43,7 @@ impl DType {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Inhalte werden für Fehlermeldungen/Debug behalten
 enum Value {
     None,
     Bool(bool),
