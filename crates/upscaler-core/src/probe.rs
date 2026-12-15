@@ -26,6 +26,8 @@ pub struct MediaInfo {
     pub display_width: u32,
     pub fps_num: u32,
     pub fps_den: u32,
+    /// Startzeit des Videostreams (für exakte Ton-Bild-Synchronität)
+    pub video_start: f64,
     pub frames: u64,
     pub duration: f64,
     pub codec: String,
@@ -124,6 +126,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         display_width,
         fps_num,
         fps_den,
+        video_start: str_of(video, "start_time").and_then(|t| t.parse().ok()).unwrap_or(0.0),
         frames,
         duration,
         codec: str_of(video, "codec_name").unwrap_or("?").to_string(),

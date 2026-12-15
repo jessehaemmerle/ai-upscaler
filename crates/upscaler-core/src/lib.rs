@@ -8,3 +8,6 @@ pub mod setup;
 pub mod engine;
 pub mod presets;
 pub mod probe;
+pub mod ffmpeg;
+pub mod manifest;
+pub mod pipeline;
