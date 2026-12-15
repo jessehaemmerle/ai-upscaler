@@ -52,3 +52,35 @@ pub fn test_frame(w: u32, h: u32) -> upscaler_core::engine::Rgb16Frame {
     }
     upscaler_core::engine::Rgb16Frame { width: w, height: h, data }
 }
+
+/// Erzeugt (gecacht) ein Testvideo mit ffmpeg. `audio` = Anzahl Tonspuren.
+pub fn test_video(name: &str, w: u32, h: u32, secs: f32, fps: &str, audio: usize, extra: &[&str]) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-videos");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join(name);
+    if out.exists() {
+        return out;
+    }
+    let mut args: Vec<String> = vec![
+        "-y".into(), "-v".into(), "error".into(),
+        "-f".into(), "lavfi".into(),
+        "-i".into(), format!("testsrc2=size={w}x{h}:rate={fps}:duration={secs}"),
+    ];
+    for i in 0..audio {
+        args.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("sine=frequency={}:duration={secs}", 440 * (i + 1))]);
+    }
+    for i in 0..=audio {
+        args.extend(["-map".into(), format!("{i}")]);
+    }
+    args.extend(extra.iter().map(|s| s.to_string()));
+    args.extend(["-c:v".into(), "libx264".into(), "-crf".into(), "35".into(), "-pix_fmt".into(), "yuv420p".into()]);
+    if audio > 0 {
+        args.extend(["-c:a".into(), "aac".into()]);
+    }
+    let tmp = dir.join(format!("tmp-{}-{name}", std::process::id()));
+    args.push(tmp.to_string_lossy().into_owned());
+    let st = std::process::Command::new("ffmpeg").args(&args).status().unwrap();
+    assert!(st.success(), "ffmpeg konnte Testvideo nicht erzeugen");
+    std::fs::rename(&tmp, &out).unwrap();
+    out
+}

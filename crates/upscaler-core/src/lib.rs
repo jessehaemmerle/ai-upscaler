@@ -6,3 +6,5 @@ pub mod catalog;
 pub mod paths;
 pub mod setup;
 pub mod engine;
+pub mod presets;
+pub mod probe;
