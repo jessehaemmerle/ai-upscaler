@@ -85,7 +85,10 @@ pub fn pick_version<'a>(versions: impl Iterator<Item = &'a str>, prefix: &str) -
 }
 
 pub(crate) fn agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig};
     ureq::Agent::config_builder()
+        // System-Zertifikatsspeicher statt eingebauter Liste (wichtig hinter Firmen-Proxys)
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .timeout_connect(Some(std::time::Duration::from_secs(30)))
         .user_agent(concat!("ki-upscaler/", env!("CARGO_PKG_VERSION")))
         .build()

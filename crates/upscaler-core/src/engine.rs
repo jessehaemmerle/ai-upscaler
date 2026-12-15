@@ -76,6 +76,20 @@ pub fn init_runtime() -> Result<Environment> {
         .map_err(|e| anyhow!(e))
 }
 
+/// Ergänzt typische GPU-Ladefehler um einen verständlichen Hinweis.
+fn explain(e: anyhow::Error) -> anyhow::Error {
+    let msg = format!("{e:#}");
+    if msg.contains("libcuda.so") {
+        e.context("NVIDIA-Treiber nicht gefunden – bitte installieren (z. B. „sudo ubuntu-drivers install“) und neu starten")
+    } else if msg.contains("libcudnn") || msg.contains("libcublas") || msg.contains("libcudart") {
+        e.context("CUDA-Bibliotheken fehlen – bitte „ki-upscaler setup“ erneut ausführen")
+    } else if msg.contains("libnvinfer") {
+        e.context("TensorRT fehlt – „ki-upscaler setup --tensorrt“ ausführen oder Provider „cuda“ wählen")
+    } else {
+        e
+    }
+}
+
 /// Wandelt ORT-Builder-Fehler (nicht `Send`) in `anyhow` um.
 fn b<T, E: std::fmt::Display>(r: std::result::Result<T, E>) -> Result<T> {
     r.map_err(|e| anyhow!("{e}"))
@@ -123,7 +137,7 @@ fn build_session(env: &Environment, model: &Path, provider: Provider, device: i3
 impl Engine {
     pub fn new(model: &Path, opts: &EngineOptions) -> Result<Engine> {
         let env = init_runtime()?;
-        let build = |p| build_session(&env, model, p, opts.device);
+        let build = |p| build_session(&env, model, p, opts.device).map_err(explain);
         let (session, provider) = match opts.provider {
             Provider::Auto if setup::installed_flavor() == Some(setup::Flavor::Cuda) => match build(Provider::Cuda) {
                 Ok(s) => (s, "CUDA"),
@@ -365,6 +379,14 @@ mod tests {
         for pair in v.windows(2) {
             assert!(pair[0] + 64 >= pair[1] + 32, "Überlappung zu klein");
         }
+    }
+
+    #[test]
+    fn explains_missing_driver() {
+        let e = explain(anyhow!("Failed to load library x.so with error: libcuda.so.1: cannot open shared object file"));
+        assert!(format!("{e:#}").contains("NVIDIA-Treiber"), "{e:#}");
+        let other = explain(anyhow!("irgendwas"));
+        assert_eq!(format!("{other:#}"), "irgendwas");
     }
 
     #[test]
