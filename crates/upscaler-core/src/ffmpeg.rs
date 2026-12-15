@@ -13,6 +13,16 @@ pub struct Prefilter {
     pub denoise: u8,
 }
 
+/// ffmpeg-Programm: `KI_UPSCALER_FFMPEG` oder `ffmpeg` aus dem PATH.
+pub fn ffmpeg_bin() -> std::ffi::OsString {
+    std::env::var_os("KI_UPSCALER_FFMPEG").filter(|v| !v.is_empty()).unwrap_or_else(|| "ffmpeg".into())
+}
+
+/// ffprobe-Programm: `KI_UPSCALER_FFPROBE` oder `ffprobe` aus dem PATH.
+pub fn ffprobe_bin() -> std::ffi::OsString {
+    std::env::var_os("KI_UPSCALER_FFPROBE").filter(|v| !v.is_empty()).unwrap_or_else(|| "ffprobe".into())
+}
+
 fn s(v: &str) -> String {
     v.to_string()
 }

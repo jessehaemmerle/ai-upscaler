@@ -80,7 +80,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
     if !path.exists() {
         bail!("Datei nicht gefunden: {}", path.display());
     }
-    let out = Command::new("ffprobe")
+    let out = Command::new(crate::ffmpeg::ffprobe_bin())
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
         .arg(path)
         .output()

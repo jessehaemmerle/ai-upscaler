@@ -167,7 +167,7 @@ fn log_tail(path: &Path) -> String {
 
 fn ffmpeg_cmd(args: &[String], log: &Path) -> Result<Command> {
     let logf = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
-    let mut c = Command::new("ffmpeg");
+    let mut c = Command::new(ffmpeg::ffmpeg_bin());
     c.args(args).stderr(Stdio::from(logf));
     // Eigene Prozessgruppe: Strg+C erreicht nur uns; wir beenden ffmpeg geordnet.
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
@@ -371,21 +371,44 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
             }
             Ok(())
         })();
-        if inference.is_err() {
+        // Den letzten (evtl. kürzeren) Abschnitt nur abschließen, wenn Lesen und
+        // Dekodieren sauber geendet haben – sonst gälte ein halber Abschnitt als
+        // fertig und das Fortsetzen würde Bilder verlieren.
+        let mut reader = Some(reader);
+        let mut reader_res = None;
+        let mut dec_status = None;
+        if inference.is_ok() {
+            drop(rx_in);
+            reader_res = Some(reader.take().unwrap().join().map_err(|_| anyhow!("Lese-Thread abgestürzt"))?);
+            let st = decoder.wait()?;
+            if !matches!(reader_res, Some(Ok(_))) || !st.success() {
+                abort.store(true, Ordering::SeqCst);
+            }
+            dec_status = Some(st);
+        } else {
             abort.store(true, Ordering::SeqCst);
-        }
-        drop(tx_out);
-        drop(rx_in);
-        let writer_res = writer.join().map_err(|_| anyhow!("Schreib-Thread abgestürzt"))?;
-        if abort.load(Ordering::SeqCst) || writer_res.is_err() {
-            abort.store(true, Ordering::SeqCst);
+            drop(rx_in);
             let _ = decoder.kill();
         }
-        let reader_res = reader.join().map_err(|_| anyhow!("Lese-Thread abgestürzt"))?;
-        let dec_status = decoder.wait()?;
+        drop(tx_out);
+        let writer_res = writer.join().map_err(|_| anyhow!("Schreib-Thread abgestürzt"))?;
+        if writer_res.is_err() {
+            let _ = decoder.kill();
+        }
+        let reader_res = match reader_res {
+            Some(r) => r,
+            None => reader.take().unwrap().join().map_err(|_| anyhow!("Lese-Thread abgestürzt"))?,
+        };
+        let dec_status = match dec_status {
+            Some(s) => s,
+            None => decoder.wait()?,
+        };
         inference?;
+        let frames = reader_res.context("Lesen vom Dekoder fehlgeschlagen")?;
+        if !dec_status.success() {
+            bail!("Dekodieren fehlgeschlagen (Bild {frames}):\n{}", log_tail(&dec_log));
+        }
         writer_res?;
-        let frames = reader_res?;
         progress(Progress {
             stage: Stage::Upscaling,
             done,
@@ -395,9 +418,6 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
             eta_s: 0.0,
             message: String::new(),
         });
-        if !dec_status.success() {
-            bail!("Dekodieren fehlgeschlagen:\n{}", log_tail(&dec_log));
-        }
         if frames == 0 {
             bail!("Keine Bilder dekodiert:\n{}", log_tail(&dec_log));
         }
@@ -468,7 +488,7 @@ pub fn preview(job: &Job, at: f64, progress: &dyn Fn(Progress)) -> Result<Previe
     })?;
     progress(Progress::stage(Stage::Preparing, "Einzelbild rechnen"));
     let args = ffmpeg::decoder_args(&job.input, info, &job.prefilter, Some(at), Some(1));
-    let out = Command::new("ffmpeg").args(&args).output().context("ffmpeg starten")?;
+    let out = Command::new(ffmpeg::ffmpeg_bin()).args(&args).output().context("ffmpeg starten")?;
     let px = (info.width * info.height * 3) as usize;
     if !out.status.success() || out.stdout.len() < px * 2 {
         bail!("Bild bei {at:.1} s nicht lesbar: {}", String::from_utf8_lossy(&out.stderr).trim());
@@ -492,7 +512,7 @@ pub fn resize(frame: &Rgb16Frame, target: (u32, u32)) -> Result<Rgb16Frame> {
     if (frame.width, frame.height) == target {
         return Ok(frame.clone());
     }
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(ffmpeg::ffmpeg_bin())
         .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s"])
         .arg(format!("{}x{}", frame.width, frame.height))
         .args(["-i", "-", "-vf"])
@@ -516,7 +536,7 @@ pub fn resize(frame: &Rgb16Frame, target: (u32, u32)) -> Result<Rgb16Frame> {
 
 /// Speichert ein Bild als PNG (8 bit).
 pub fn save_png(frame: &Rgb16Frame, path: &Path) -> Result<()> {
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(ffmpeg::ffmpeg_bin())
         .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s"])
         .arg(format!("{}x{}", frame.width, frame.height))
         .args(["-i", "-", "-frames:v", "1", "-pix_fmt", "rgb24"])
