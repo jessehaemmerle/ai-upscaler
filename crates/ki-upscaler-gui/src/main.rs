@@ -71,6 +71,7 @@ struct App {
     status: String,
     error: Option<String>,
     runtime: Option<Flavor>,
+    restart_needed: bool,
 }
 
 impl App {
@@ -98,6 +99,7 @@ impl App {
             status: String::new(),
             error: None,
             runtime: setup::installed_flavor(),
+            restart_needed: false,
         };
         if let Some(arg) = std::env::args_os().nth(1) {
             app.open(PathBuf::from(arg));
@@ -236,7 +238,10 @@ impl App {
                 }
                 Msg::Finished(Ok(())) => {
                     self.status = match task {
-                        Task::Setup => "GPU-Laufzeit eingerichtet.".into(),
+                        Task::Setup => {
+                            self.restart_needed = true;
+                            "GPU-Laufzeit eingerichtet. Bitte die App neu starten.".into()
+                        }
                         _ => format!("Fertig: {}", self.output),
                     };
                     self.runtime = setup::installed_flavor();
@@ -349,7 +354,16 @@ impl App {
     fn settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.busy();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            if self.runtime != Some(Flavor::Cuda) {
+            if self.restart_needed {
+                egui::Frame::new().fill(FIELD).corner_radius(6).inner_margin(12.0).show(ui, |ui| {
+                    ui.label(RichText::new("GPU-Laufzeit ist eingerichtet").strong());
+                    hint(ui, "Damit die App die neuen NVIDIA-Bibliotheken findet, muss sie einmal neu starten.");
+                    if ui.add_enabled(!busy, egui::Button::new("Jetzt neu starten")).clicked() {
+                        let e = setup::restart_with_runtime();
+                        self.error = Some(format!("Neustart fehlgeschlagen: {e}"));
+                    }
+                });
+            } else if self.runtime != Some(Flavor::Cuda) {
                 egui::Frame::new().fill(FIELD).corner_radius(6).inner_margin(12.0).show(ui, |ui| {
                     ui.label(RichText::new("GPU-Laufzeit fehlt").strong());
                     hint(ui, "Lädt ONNX Runtime und die NVIDIA-Bibliotheken (ca. 2 GB) einmalig herunter. Nötig ist nur der NVIDIA-Treiber.");

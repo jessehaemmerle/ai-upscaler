@@ -9,7 +9,6 @@ use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
 use rayon::prelude::*;
 use std::path::Path;
-use std::sync::OnceLock;
 
 /// Ein Bild mit 16 bit pro Kanal, RGB verschachtelt (wie ffmpeg `rgb48le`).
 #[derive(Debug, Clone, PartialEq)]
@@ -77,22 +76,24 @@ impl Default for EngineOptions {
     }
 }
 
-static ORT_ENV: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
+static ORT_ENV: std::sync::Mutex<Option<Environment>> = std::sync::Mutex::new(None);
 
-/// Lädt `libonnxruntime.so` (einmal pro Prozess).
+/// Lädt `libonnxruntime.so` (einmal pro Prozess). Fehlschläge werden nicht
+/// gespeichert: nach „GPU-Laufzeit einrichten“ klappt der nächste Versuch.
 pub fn init_runtime() -> Result<Environment> {
-    ORT_ENV
-        .get_or_init(|| {
-            let path = setup::ort_library_path()
-                .ok_or_else(|| "ONNX Runtime ist nicht installiert – bitte zuerst „ki-upscaler setup“ ausführen".to_string())?;
-            ort::init_from(&path)
-                .map_err(|e| format!("{} konnte nicht geladen werden: {e}", path.display()))?
-                .with_name("ki-upscaler")
-                .build()
-                .map_err(|e| e.to_string())
-        })
-        .clone()
-        .map_err(|e| anyhow!(e))
+    let mut guard = ORT_ENV.lock().map_err(|_| anyhow!("ONNX-Runtime-Zustand beschädigt"))?;
+    if let Some(env) = guard.as_ref() {
+        return Ok(env.clone());
+    }
+    let path = setup::ort_library_path()
+        .ok_or_else(|| anyhow!("ONNX Runtime ist nicht installiert – bitte zuerst „ki-upscaler setup“ ausführen"))?;
+    let env = ort::init_from(&path)
+        .map_err(|e| anyhow!("{} konnte nicht geladen werden: {e}", path.display()))?
+        .with_name("ki-upscaler")
+        .build()
+        .map_err(|e| anyhow!("{e}"))?;
+    *guard = Some(env.clone());
+    Ok(env)
 }
 
 /// Ergänzt typische GPU-Ladefehler um einen verständlichen Hinweis.

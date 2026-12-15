@@ -263,6 +263,23 @@ pub fn ort_library_path() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+/// Startet das Programm neu, damit eine frisch installierte Laufzeit über
+/// `LD_LIBRARY_PATH` gefunden wird. Kehrt nur im Fehlerfall zurück.
+pub fn restart_with_runtime() -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let rt = paths::runtime_dir().to_string_lossy().into_owned();
+    let current = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+    let new = if current.is_empty() { rt } else { format!("{rt}:{current}") };
+    match std::env::current_exe() {
+        Ok(exe) => std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .env("LD_LIBRARY_PATH", new)
+            .env("KI_UPSCALER_REEXEC", "1")
+            .exec(),
+        Err(e) => e,
+    }
+}
+
 /// Startet den Prozess einmal neu, damit `LD_LIBRARY_PATH` die Laufzeit
 /// enthält (die CUDA-Provider-Bibliothek findet cuDNN/cuBLAS sonst nicht).
 /// Kehrt nur zurück, wenn kein Neustart nötig war.
