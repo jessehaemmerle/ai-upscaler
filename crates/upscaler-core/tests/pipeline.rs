@@ -29,6 +29,7 @@ fn job(input: &Path, output: &Path) -> Job {
         prefilter: Prefilter::default(),
         segment_frames: 30,
         keep_work: false,
+        overwrite: false,
     }
 }
 
@@ -270,4 +271,51 @@ fn mov_output_keeps_text_subtitles() {
     let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let subs = j["streams"].as_array().unwrap().iter().filter(|s| s["codec_type"] == "subtitle").count();
     assert_eq!(subs, 1, "Textuntertitel müssen in .mov als mov_text erhalten bleiben");
+}
+
+fn quick_err(j: &Job) -> String {
+    let t = std::time::Instant::now();
+    let err = pipeline::run(j, &|_p| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(t.elapsed().as_secs_f64() < 5.0, "Fehler muss vor der Verarbeitung kommen");
+    assert!(!pipeline::work_dir(&j.output).exists(), "kein Arbeitsordner bei ungültiger Ausgabe");
+    format!("{err:#}")
+}
+
+#[test]
+fn rejects_unsupported_output_extension_up_front() {
+    let input = common::test_video("pipe-noaudio.mp4", 64, 48, 1.0, "25", 0, &[]);
+    let e = quick_err(&job(&input, &out_path("bad.webm")));
+    assert!(e.contains("Dateiendung"), "{e}");
+}
+
+#[test]
+fn rejects_prores_in_mp4() {
+    let input = common::test_video("pipe-noaudio.mp4", 64, 48, 1.0, "25", 0, &[]);
+    let mut j = job(&input, &out_path("bad-prores.mp4"));
+    j.preset = Preset::Prores;
+    let e = quick_err(&j);
+    assert!(e.contains("ProRes"), "{e}");
+}
+
+#[test]
+fn refuses_to_overwrite_existing_output() {
+    let input = common::test_video("pipe-noaudio.mp4", 64, 48, 1.0, "25", 0, &[]);
+    let output = out_path("exists.mkv");
+    std::fs::write(&output, b"alt").unwrap();
+    let e = quick_err(&job(&input, &output));
+    assert!(e.contains("existiert bereits"), "{e}");
+    assert_eq!(std::fs::read(&output).unwrap(), b"alt");
+    let mut j = job(&input, &output);
+    j.overwrite = true;
+    pipeline::run(&j, &|_p| {}, &AtomicBool::new(false)).unwrap();
+    assert!(std::fs::metadata(&output).unwrap().len() > 100);
+}
+
+#[test]
+fn rejects_directory_as_output() {
+    let input = common::test_video("pipe-noaudio.mp4", 64, 48, 1.0, "25", 0, &[]);
+    let dir = out_path("ordner.mkv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let e = quick_err(&job(&input, &dir));
+    assert!(e.contains("Ordner"), "{e}");
 }

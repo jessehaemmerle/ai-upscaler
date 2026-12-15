@@ -59,7 +59,7 @@ fn upscale_writes_default_output_name() {
     let expected = src.with_file_name("cli-src.4k.mkv");
     let _ = std::fs::remove_file(&expected);
     let out = cli()
-        .args(["upscale", "--provider", "cpu", "--box", "128x96", "--fp32"])
+        .args(["upscale", "--provider", "cpu", "--box", "128x96", "--fp32", "--overwrite"])
         .arg(&src)
         .output()
         .unwrap();
@@ -87,4 +87,14 @@ fn preview_writes_two_pngs() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(dir.join("cli-preview-ki.png").exists());
     assert!(dir.join("cli-preview-lanczos.png").exists());
+}
+
+#[test]
+fn rejects_duplicate_outputs_in_batch() {
+    let src = video();
+    let twin = src.with_file_name("cli-src.mp4");
+    std::fs::copy(&src, &twin).unwrap();
+    let out = cli().args(["upscale", "--provider", "cpu", "--box", "128x96"]).arg(&src).arg(&twin).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dieselbe Ausgabedatei"), "{}", String::from_utf8_lossy(&out.stderr));
 }

@@ -42,6 +42,8 @@ pub struct Job {
     pub segment_frames: u32,
     /// Arbeitsordner nach Erfolg behalten
     pub keep_work: bool,
+    /// Vorhandene Ausgabedatei ersetzen
+    pub overwrite: bool,
 }
 
 impl Job {
@@ -58,6 +60,7 @@ impl Job {
             prefilter: Prefilter::default(),
             segment_frames: 600,
             keep_work: false,
+            overwrite: false,
         }
     }
 }
@@ -109,6 +112,30 @@ pub fn is_cancelled(e: &anyhow::Error) -> bool {
 pub fn work_dir(output: &Path) -> PathBuf {
     let name = output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "ausgabe".into());
     output.with_file_name(format!(".{name}.ki-work"))
+}
+
+/// Prüft die Ausgabedatei, bevor stundenlang gerechnet wird.
+pub fn validate_output(job: &Job) -> Result<()> {
+    let out = &job.output;
+    if out.is_dir() {
+        bail!("{} ist ein Ordner – bitte einen Dateinamen angeben", out.display());
+    }
+    let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "mkv" | "mp4" | "m4v" | "mov") {
+        bail!("Dateiendung „.{ext}“ wird nicht unterstützt – bitte .mkv, .mp4 oder .mov verwenden");
+    }
+    if job.preset == Preset::Prores && matches!(ext.as_str(), "mp4" | "m4v") {
+        bail!("ProRes geht nur in .mov oder .mkv");
+    }
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if !dir.is_dir() {
+            bail!("Zielordner {} existiert nicht", dir.display());
+        }
+    }
+    if out.exists() && !job.overwrite {
+        bail!("{} existiert bereits – anderen Namen wählen oder Überschreiben erlauben", out.display());
+    }
+    Ok(())
 }
 
 /// Was der Lauf tun wird (für Anzeige und Prüfung vorab).
@@ -191,6 +218,7 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
     owned.input = std::path::absolute(&job.input)?;
     owned.output = std::path::absolute(&job.output)?;
     let job = &owned;
+    validate_output(job)?;
     progress(Progress::stage(Stage::Preparing, "Video analysieren"));
     let plan = plan(job)?;
     if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&job.input), std::fs::canonicalize(&job.output)) {

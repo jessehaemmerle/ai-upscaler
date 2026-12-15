@@ -60,6 +60,7 @@ struct App {
     preset: Preset,
     provider: Provider,
     preview_at: f64,
+    overwrite: bool,
     comparison: Option<Comparison>,
     split: f32,
     zoom: bool,
@@ -86,6 +87,7 @@ impl App {
             preset: Preset::Hoch,
             provider: Provider::Auto,
             preview_at: 10.0,
+            overwrite: false,
             comparison: None,
             split: 0.5,
             zoom: false,
@@ -129,6 +131,7 @@ impl App {
         j.preset = self.preset;
         j.prefilter = Prefilter { deblock: self.deblock, denoise: self.pre_denoise };
         j.engine = EngineOptions { provider: self.provider, ..EngineOptions::default() };
+        j.overwrite = self.overwrite;
         Some(j)
     }
 
@@ -436,6 +439,10 @@ impl App {
                     }
                 }
             });
+
+            if Path::new(&self.output).exists() {
+                ui.checkbox(&mut self.overwrite, "Vorhandene Datei überschreiben");
+            }
 
             ui.add_space(14.0);
             let ready = self.input.is_some() && !busy && !self.output.is_empty();

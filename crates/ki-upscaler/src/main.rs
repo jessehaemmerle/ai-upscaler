@@ -65,6 +65,9 @@ enum Cmd {
         /// Arbeitsordner nach Erfolg behalten
         #[arg(long)]
         keep_work: bool,
+        /// Vorhandene Ausgabedateien überschreiben
+        #[arg(long)]
+        overwrite: bool,
     },
 }
 
@@ -235,9 +238,19 @@ fn run() -> Result<i32> {
             eprintln!("✓ {} und {} geschrieben ({:.2} s pro Bild, {})", ki.display(), lz.display(), r.seconds, r.provider);
             Ok(0)
         }
-        Cmd::Upscale { inputs, output, opts, segment, keep_work } => {
+        Cmd::Upscale { inputs, output, opts, segment, keep_work, overwrite } => {
             if output.is_some() && inputs.len() > 1 {
                 bail!("-o geht nur mit einer Eingabedatei");
+            }
+            let outputs: Vec<PathBuf> = inputs
+                .iter()
+                .map(|i| output.clone().unwrap_or_else(|| default_output(i, opts.preset)))
+                .collect();
+            let mut seen = std::collections::HashSet::new();
+            for o in &outputs {
+                if !seen.insert(std::path::absolute(o)?) {
+                    bail!("Mehrere Eingaben ergeben dieselbe Ausgabedatei {} – bitte einzeln mit -o umbenennen", o.display());
+                }
             }
             let cancel = Arc::new(AtomicBool::new(false));
             let c = cancel.clone();
@@ -248,11 +261,11 @@ fn run() -> Result<i32> {
                 eprintln!("\n⏸ Abbruch angefordert – aktuelles Segment wird verworfen. Erneut starten setzt fort.");
             })
             .context("Strg+C-Handler")?;
-            for input in &inputs {
-                let out = output.clone().unwrap_or_else(|| default_output(input, opts.preset));
+            for (input, out) in inputs.iter().zip(outputs) {
                 let mut job = opts.job(input.clone(), out.clone());
                 job.segment_frames = segment;
                 job.keep_work = keep_work;
+                job.overwrite = overwrite;
                 eprintln!("▶ {} → {}", input.display(), out.display());
                 let t = std::time::Instant::now();
                 match pipeline::run(&job, &print_progress, &cancel) {
