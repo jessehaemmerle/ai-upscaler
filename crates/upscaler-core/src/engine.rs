@@ -19,6 +19,25 @@ pub struct Rgb16Frame {
     pub data: Vec<u16>,
 }
 
+/// Planares Float-Bild [3,H,W] im Bereich 0..1 – das Format des Netzes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Planar {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<f32>,
+}
+
+impl Planar {
+    /// Umwandlung von rgb48le (parallel). Läuft im Lese-Thread, nicht auf dem GPU-Thread.
+    pub fn from_rgb16(f: &Rgb16Frame) -> Planar {
+        Planar { width: f.width, height: f.height, data: to_planar(f) }
+    }
+    /// Umwandlung nach rgb48le mit Klemmen/Runden (parallel). Läuft im Schreib-Thread.
+    pub fn to_rgb16(&self) -> Rgb16Frame {
+        from_planar(&self.data, self.width, self.height)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Provider {
     /// CUDA, falls die GPU-Laufzeit installiert ist, sonst CPU.
@@ -165,7 +184,7 @@ impl Engine {
         };
         if scale.is_none() {
             // Fremdes ONNX-Modell: Faktor durch einen Probelauf messen.
-            let probe = engine.run_planar(&vec![0.5; 3 * 32 * 32], 32, 32)?;
+            let probe = engine.run_planar(vec![0.5; 3 * 32 * 32], 32, 32)?;
             engine.scale = (probe.1 / 32) as u32;
             if engine.scale == 0 {
                 bail!("Modell liefert keine vergrößerte Ausgabe");
@@ -189,29 +208,59 @@ impl Engine {
     }
 
     /// Führt das Netz auf einem planaren [3,h,w]-Puffer aus; gibt Daten, Höhe, Breite zurück.
-    fn run_planar(&mut self, data: &[f32], w: usize, h: usize) -> Result<(Vec<f32>, usize, usize)> {
-        let input = Tensor::from_array(([1usize, 3, h, w], data.to_vec()))?;
+    fn run_planar(&mut self, data: Vec<f32>, w: usize, h: usize) -> Result<(Vec<f32>, usize, usize)> {
+        self.run_planar_into(data, w, h, Vec::new())
+    }
+
+    /// Wie `run_planar`, kopiert die Ausgabe aber in einen wiederverwendeten Puffer
+    /// (spart bei 4K pro Bild ~100 MB Neuallokation samt Seitenfehlern).
+    fn run_planar_into(&mut self, data: Vec<f32>, w: usize, h: usize, mut buf: Vec<f32>) -> Result<(Vec<f32>, usize, usize)> {
+        let input = Tensor::from_array(([1usize, 3, h, w], data))?;
         let outputs = self.session.run(ort::inputs!["input" => input])?;
         let (shape, out) = outputs[0].try_extract_tensor::<f32>().context("Modellausgabe lesen")?;
         if shape.len() != 4 || shape[1] != 3 {
             bail!("unerwartete Ausgabeform {shape:?}");
         }
-        Ok((out.to_vec(), shape[2] as usize, shape[3] as usize))
+        buf.clear();
+        buf.extend_from_slice(out);
+        Ok((buf, shape[2] as usize, shape[3] as usize))
     }
 
     /// Vergrößert ein Bild um `scale()`.
     pub fn process(&mut self, frame: &Rgb16Frame) -> Result<Rgb16Frame> {
-        let (w, h) = (frame.width as usize, frame.height as usize);
-        if frame.data.len() != w * h * 3 {
+        if frame.data.len() != (frame.width * frame.height * 3) as usize {
+            bail!("Bildpuffer hat falsche Größe");
+        }
+        Ok(self.infer(Planar::from_rgb16(frame))?.to_rgb16())
+    }
+
+    /// Reine Inferenz auf planaren Daten – das, was auf dem GPU-Thread laufen muss.
+    pub fn infer(&mut self, input: Planar) -> Result<Planar> {
+        self.infer_into(input, Vec::new())
+    }
+
+    /// Wie `infer`; `recycled` ist ein früherer Ausgabepuffer, der wiederverwendet wird.
+    pub fn infer_into(&mut self, input: Planar, recycled: Vec<f32>) -> Result<Planar> {
+        let (w, h) = (input.width as usize, input.height as usize);
+        if input.data.len() != w * h * 3 {
             bail!("Bildpuffer hat falsche Größe");
         }
         let s = self.scale as usize;
-        let planar = to_planar(frame);
+        let m = self.pad_multiple.max(1) as usize;
         let tile = self.tile.map(|t| t as usize).filter(|t| *t < w.max(h));
 
         let out = match tile {
-            None => self.run_region(&planar, w, h, 0, 0, w, h)?,
+            // Schnellster Weg: ganzes Bild, keine Auffüllung – Puffer direkt übergeben
+            None if w % m == 0 && h % m == 0 => {
+                let (out, oh, ow) = self.run_planar_into(input.data, w, h, recycled)?;
+                if oh != h * s || ow != w * s {
+                    bail!("Modell lieferte {ow}×{oh} statt {}×{}", w * s, h * s);
+                }
+                out
+            }
+            None => self.run_region(&input.data, w, h, 0, 0, w, h)?,
             Some(t) => {
+                let planar = &input.data;
                 let ov = (self.overlap as usize).min(t / 4);
                 let (tw, th) = (t.min(w), t.min(h));
                 let xs = tile_starts(w, tw, ov);
@@ -221,7 +270,7 @@ impl Engine {
                 let mut wsum = vec![0f32; ow * oh];
                 for &y0 in &ys {
                     for &x0 in &xs {
-                        let res = self.run_region(&planar, w, h, x0, y0, tw, th)?;
+                        let res = self.run_region(planar, w, h, x0, y0, tw, th)?;
                         let wx = ramp(x0, tw, w, ov, s);
                         let wy = ramp(y0, th, h, ov, s);
                         let (rw, rh) = (tw * s, th * s);
@@ -246,7 +295,7 @@ impl Engine {
                 acc
             }
         };
-        Ok(from_planar(&out, (w * s) as u32, (h * s) as u32))
+        Ok(Planar { width: (w * s) as u32, height: (h * s) as u32, data: out })
     }
 
     /// Schneidet eine Region aus (mit Randauffüllung auf `pad_multiple`),
@@ -274,7 +323,7 @@ impl Engine {
                 }
             }
         });
-        let (out, oh, ow) = self.run_planar(&buf, pw, ph)?;
+        let (out, oh, ow) = self.run_planar(buf, pw, ph)?;
         let s = self.scale as usize;
         if oh != ph * s || ow != pw * s {
             bail!("Modell lieferte {ow}×{oh} statt {}×{}", pw * s, ph * s);

@@ -27,7 +27,8 @@ pub fn onnx_model(pth_name: &str, opts: upscaler_core::models::BuildOptions) -> 
     if !out.exists() {
         let sd = pth::load(&test_model(pth_name)).unwrap();
         let arch = models::detect(&sd).unwrap();
-        let tmp = out.with_extension(format!("{}.tmp", std::process::id()));
+        // eindeutig pro Prozess und Thread: Tests laufen parallel
+        let tmp = out.with_extension(format!("{}-{:?}.tmp", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
         std::fs::write(&tmp, models::build_onnx(&sd, arch, &opts).unwrap()).unwrap();
         std::fs::rename(tmp, &out).unwrap();
     }

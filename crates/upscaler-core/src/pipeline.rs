@@ -6,7 +6,7 @@
 //! Lauf setzt beim nächsten Start mit identischen Einstellungen dort fort.
 
 use crate::catalog;
-use crate::engine::{Engine, EngineOptions, Provider, Rgb16Frame};
+use crate::engine::{Engine, EngineOptions, Planar, Provider, Rgb16Frame};
 use crate::ffmpeg::{self, AudioMode};
 use crate::manifest::{segment_path, Manifest};
 use crate::presets::{target_size, Preset};
@@ -237,8 +237,11 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
     let enc_log = work.join("encoder.log");
 
     let result: Result<()> = std::thread::scope(|sc| {
-        let (tx_in, rx_in) = sync_channel::<Rgb16Frame>(3);
-        let (tx_out, rx_out) = sync_channel::<Rgb16Frame>(3);
+        // Umwandlungen laufen im Lese- bzw. Schreib-Thread, damit die GPU nicht wartet.
+        let (tx_in, rx_in) = sync_channel::<Planar>(3);
+        let (tx_out, rx_out) = sync_channel::<Planar>(3);
+        // Leere Ausgabepuffer wandern vom Schreib- zurück zum Inferenz-Thread.
+        let (tx_recycle, rx_recycle) = sync_channel::<Vec<f32>>(4);
         let abort = &abort;
 
         // Lesen
@@ -255,9 +258,8 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
                 if idx <= resumed_from {
                     continue;
                 }
-                if abort.load(Ordering::SeqCst)
-                    || tx_in.send(Rgb16Frame { width: info.width, height: info.height, data }).is_err()
-                {
+                let planar = Planar::from_rgb16(&Rgb16Frame { width: info.width, height: info.height, data });
+                if abort.load(Ordering::SeqCst) || tx_in.send(planar).is_err() {
                     break;
                 }
             }
@@ -290,7 +292,9 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
             let mut current: Option<Segment> = None;
             let mut frame_idx = resumed_from;
             let res = (|| -> Result<()> {
-                for frame in rx_out.iter() {
+                for planar in rx_out.iter() {
+                    let frame = planar.to_rgb16();
+                    let _ = tx_recycle.try_send(planar.data);
                     let seg = (frame_idx / job.segment_frames as u64) as u32;
                     if current.as_ref().map(|c| c.index) != Some(seg) {
                         if let Some(c) = current.take() {
@@ -336,7 +340,7 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
                 if cancel.load(Ordering::SeqCst) {
                     return Err(Cancelled.into());
                 }
-                let out = engine.process(&frame)?;
+                let out = engine.infer_into(frame, rx_recycle.try_recv().unwrap_or_default())?;
                 if tx_out.send(out).is_err() {
                     return Ok(()); // Schreiber hat aufgegeben – Fehler kommt von dort
                 }
