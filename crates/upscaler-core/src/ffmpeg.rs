@@ -100,6 +100,25 @@ pub enum AudioMode {
     Reencode,
 }
 
+/// Untertitel-Codecs, die sich nach mov_text (MP4/MOV) wandeln lassen.
+fn is_text_subtitle(codec: &str) -> bool {
+    matches!(codec, "subrip" | "srt" | "ass" | "ssa" | "mov_text" | "webvtt" | "text" | "microdvd" | "subviewer")
+}
+
+fn is_mp4_family(output: &Path) -> bool {
+    let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov")
+}
+
+/// Bild-Untertitel (PGS, VobSub …), die in MP4/MOV nicht übernommen werden können.
+pub fn dropped_subtitles(info: &MediaInfo, output: &Path) -> usize {
+    if is_mp4_family(output) {
+        info.subtitle_codecs.iter().filter(|c| !is_text_subtitle(c)).count()
+    } else {
+        0
+    }
+}
+
 /// Fügt die Segmente zusammen und übernimmt Ton, Untertitel, Kapitel und Metadaten.
 pub fn mux_args(list: &Path, input: &Path, info: &MediaInfo, output: &Path, preset: Preset, audio: AudioMode) -> Vec<String> {
     let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -115,11 +134,23 @@ pub fn mux_args(list: &Path, input: &Path, info: &MediaInfo, output: &Path, pres
     if info.audio_streams > 0 {
         a.extend([s("-map"), s("1:a")]);
     }
-    if info.subtitle_streams > 0 && !mp4 && !mov {
+    let mut text_subs = false;
+    if mp4 || mov {
+        // MP4/MOV kennen nur mov_text: Textuntertitel umwandeln, Bilduntertitel auslassen
+        for (i, codec) in info.subtitle_codecs.iter().enumerate() {
+            if is_text_subtitle(codec) {
+                a.extend([s("-map"), format!("1:s:{i}")]);
+                text_subs = true;
+            }
+        }
+    } else if info.subtitle_streams > 0 {
         a.extend([s("-map"), s("1:s?"), s("-map"), s("1:t?")]);
     }
     a.extend([s("-map_metadata"), s("1"), s("-map_chapters"), s("1"), s("-c"), s("copy")]);
     a.extend([s("-copyts"), s("-avoid_negative_ts"), s("make_zero")]);
+    if text_subs {
+        a.extend([s("-c:s"), s("mov_text")]);
+    }
     if audio == AudioMode::Reencode && info.audio_streams > 0 {
         if mov {
             a.extend([s("-c:a"), s("pcm_s24le")]);

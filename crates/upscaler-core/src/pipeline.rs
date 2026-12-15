@@ -450,6 +450,13 @@ pub fn run(job: &Job, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Resul
         }
         progress(Progress::stage(Stage::Finalizing, "Tonspuren wurden für den Container neu kodiert"));
     }
+    let dropped = ffmpeg::dropped_subtitles(info, &job.output);
+    if dropped > 0 {
+        progress(Progress::stage(
+            Stage::Finalizing,
+            format!("Hinweis: {dropped} Bild-Untertitel (z. B. PGS) passen nicht in .mp4/.mov – für alle Untertitel .mkv wählen"),
+        ));
+    }
     std::fs::rename(&tmp, &job.output)?;
     if !job.keep_work {
         let _ = std::fs::remove_dir_all(&work);

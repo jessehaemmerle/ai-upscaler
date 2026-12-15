@@ -240,3 +240,34 @@ fn relative_output_path_works() {
     pipeline::run(&j, &|_p| {}, &AtomicBool::new(false)).unwrap();
     assert!(abs.exists());
 }
+
+#[test]
+fn mov_output_keeps_text_subtitles() {
+    // pipe-subs.mkv wird von keeps_subtitles_and_chapters erzeugt; hier eigenständig nachbauen
+    let base = common::test_video("pipe-subs-base.mkv", 64, 48, 2.0, "25", 1, &[]);
+    let dir = base.parent().unwrap();
+    let input = dir.join("pipe-subs-mov.mkv");
+    if !input.exists() {
+        std::fs::write(dir.join("subs-mov.srt"), "1\n00:00:00,500 --> 00:00:01,500\nHallo Welt\n").unwrap();
+        let st = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i"]).arg(&base)
+            .arg("-i").arg(dir.join("subs-mov.srt"))
+            .args(["-map", "0", "-map", "1", "-c", "copy"])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let output = out_path("pipe-subs.mov");
+    let mut j = job(&input, &output);
+    j.preset = Preset::Prores;
+    pipeline::run(&j, &|_p| {}, &AtomicBool::new(false)).unwrap();
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-print_format", "json", "-show_streams"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let subs = j["streams"].as_array().unwrap().iter().filter(|s| s["codec_type"] == "subtitle").count();
+    assert_eq!(subs, 1, "Textuntertitel müssen in .mov als mov_text erhalten bleiben");
+}

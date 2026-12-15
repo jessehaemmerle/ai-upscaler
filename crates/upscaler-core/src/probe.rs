@@ -36,6 +36,8 @@ pub struct MediaInfo {
     pub color: ColorInfo,
     pub audio_streams: usize,
     pub subtitle_streams: usize,
+    /// Codec je Untertitelspur (Reihenfolge wie in der Datei)
+    pub subtitle_codecs: Vec<String>,
 }
 
 impl MediaInfo {
@@ -135,5 +137,10 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         color: resolve_color(video, height),
         audio_streams: streams.iter().filter(|s| kind(s) == "audio").count(),
         subtitle_streams: streams.iter().filter(|s| kind(s) == "subtitle").count(),
+        subtitle_codecs: streams
+            .iter()
+            .filter(|s| kind(s) == "subtitle")
+            .map(|s| s["codec_name"].as_str().unwrap_or("?").to_string())
+            .collect(),
     })
 }
