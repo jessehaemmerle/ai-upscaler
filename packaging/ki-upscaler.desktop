@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=KI-Upscaler
+GenericName=Video-Hochskalierung
+Comment=Videos mit lokaler KI von 1080p auf 4K hochskalieren
+Exec=ki-upscaler-gui %f
+Icon=ki-upscaler
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=upscale;4k;video;ki;ai;esrgan;
+MimeType=video/mp4;video/x-matroska;video/quicktime;video/webm;video/x-msvideo;video/mp2t;video/mpeg;video/x-m4v;
+StartupWMClass=ki-upscaler

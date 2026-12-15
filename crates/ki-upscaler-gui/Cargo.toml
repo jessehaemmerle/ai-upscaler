@@ -1,0 +1,13 @@
+[package]
+name = "ki-upscaler-gui"
+description = "KI-Video-Upscaler: 1080p → 4K mit Real-ESRGAN auf NVIDIA-GPUs (Desktop-App)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+upscaler-core = { path = "../upscaler-core" }
+anyhow = "1"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
