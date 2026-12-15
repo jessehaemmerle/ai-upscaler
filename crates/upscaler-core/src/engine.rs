@@ -104,7 +104,7 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
     } else if msg.contains("libcudnn") || msg.contains("libcublas") || msg.contains("libcudart") {
         e.context("CUDA-Bibliotheken fehlen – bitte „ki-upscaler setup“ erneut ausführen")
     } else if msg.contains("libnvinfer") {
-        e.context("TensorRT fehlt – „ki-upscaler setup --tensorrt“ ausführen oder Provider „cuda“ wählen")
+        e.context("TensorRT 10 fehlt – manuell installieren (siehe README) oder Provider „cuda“ wählen")
     } else {
         e
     }

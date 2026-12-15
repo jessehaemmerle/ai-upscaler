@@ -20,13 +20,20 @@ Rechner, gedacht für eine NVIDIA-GPU mit 12 GB VRAM unter Ubuntu.
    Start mit gleichen Einstellungen setzt dort fort.
 4. **Zusammenfügen** ohne Neukodierung: Alle Tonspuren, Untertitel, Kapitel
    und Metadaten werden übernommen. Der Ton-Bild-Versatz der Quelle bleibt
-   exakt erhalten.
+   exakt erhalten. In .mp4/.mov werden Text-Untertitel nach mov_text
+   gewandelt; Bild-Untertitel (PGS, VobSub) passen nur in .mkv, darauf weist
+   die App hin.
+
+Halbbildmaterial (z. B. 1080i-TV-Aufnahmen) wird erkannt und vorab mit
+`bwdif` in Vollbilder umgerechnet.
 
 ## Installation
 
 Voraussetzungen:
-- Ubuntu 22.04 oder neuer (x86_64)
-- NVIDIA-Treiber ≥ 525, zum Beispiel über `sudo ubuntu-drivers install`
+- Ubuntu 24.04 oder neuer (x86_64); nötig ist ffmpeg ≥ 5.1, Ubuntu 22.04
+  liefert nur 4.4
+- NVIDIA-Treiber ≥ 525 (empfohlen ≥ 550), zum Beispiel über
+  `sudo ubuntu-drivers install`
 - ffmpeg
 
 Der Paketbau läuft auf einem Rechner mit Rust (≥ 1.95), am besten direkt auf
@@ -54,9 +61,14 @@ Die Einrichtung lädt etwa 2 GB nach `~/.local/share/ki-upscaler/`:
   von PyPI
 - die Real-ESRGAN-Modelle, mit SHA-256 geprüft
 
+Alle Downloads haben feste Versionen und werden per SHA-256 geprüft.
 Systemweit wird nichts außer dem Treiber gebraucht, Python ebenfalls nicht.
-Mit `ki-upscaler setup --tensorrt` kommt zusätzlich TensorRT 10 dazu
-(ca. 1,5 GB, schnellste Inferenz).
+
+TensorRT (optional, schnellste Inferenz) wird nicht automatisch geladen, da
+NVIDIA es nicht als normales PyPI-Paket anbietet. Wer TensorRT 10 für CUDA 12
+installiert hat (z. B. aus NVIDIAs Paketquelle, Paket `libnvinfer10`), kann
+`--provider tensorrt` wählen. Die erste Ausführung baut dann einige Minuten
+lang die TensorRT-Engine; sie wird zwischengespeichert.
 
 ## Bedienung
 
@@ -115,7 +127,7 @@ Strg+C bricht sauber ab. Derselbe Befehl setzt später fort.
 | ID | Modell | Wofür |
 |---|---|---|
 | `general` | realesr-general-x4v3 (+ wdn) | **Standard.** Schnell, trainiert auf komprimiertem Material, Entrauschen stufenlos per Gewichts-Interpolation |
-| `quality` | RealESRGAN_x4plus | Stärkste Rekonstruktion, etwa 10× langsamer; läuft automatisch in Kacheln (512 px) |
+| `quality` | RealESRGAN_x4plus | Stärkste Rekonstruktion, etwa 10× langsamer; läuft automatisch in Kacheln (768 px, 96 px Überlappung, nahtlos) |
 | `quality-x2` | RealESRGAN_x2plus | Rechnet direkt 2×, schont feine Texturen |
 | `anime` | realesr-animevideov3 | Zeichentrick, Anime |
 
@@ -153,7 +165,11 @@ sind für Archiv und Weiterbearbeitung gedacht.
 - **„CUDA nicht verfügbar … rechne auf der CPU“:** Treiber prüfen
   (`nvidia-smi`) und `ki-upscaler setup` erneut ausführen. Mit
   `--provider cuda` erscheint die genaue Fehlermeldung.
-- **Zu wenig Grafikspeicher:** `--tile 512` oder `--tile 256` setzen.
+- **Zu wenig Grafikspeicher:** `--tile 512` oder `--tile 384` setzen.
+- **Vorhandene Datei:** Die App überschreibt nichts ungefragt; dafür
+  `--overwrite` bzw. in der App „Vorhandene Datei überschreiben“.
+- **Eigenes ffmpeg:** `KI_UPSCALER_FFMPEG` und `KI_UPSCALER_FFPROBE` auf die
+  Programme zeigen lassen.
 - **Dateiauswahl öffnet sich nicht:** Die App nutzt das XDG-Portal
   (`xdg-desktop-portal`). Alternativ das Video ins Fenster ziehen.
 

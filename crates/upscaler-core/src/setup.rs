@@ -11,14 +11,38 @@ use std::path::{Path, PathBuf};
 
 pub const ORT_VERSION: &str = "1.32.0";
 
-/// NVIDIA-Pakete, die der CUDA-Provider von ONNX Runtime braucht.
-pub const CUDA_WHEELS: &[&str] = &[
-    "nvidia-cuda-runtime-cu12",
-    "nvidia-cublas-cu12",
-    "nvidia-curand-cu12",
-    "nvidia-cudnn-cu12",
-    "nvidia-cuda-nvrtc-cu12",
+/// Ein fest gewähltes Wheel von PyPI (Version und SHA-256 des Linux-x86_64-Wheels).
+#[derive(Debug, Clone, Copy)]
+pub struct PinnedWheel {
+    pub package: &'static str,
+    pub version: &'static str,
+    pub sha256: &'static str,
+}
+
+/// NVIDIA-Pakete, die der CUDA-Provider von ONNX Runtime 1.32 (CUDA 12) braucht.
+/// Feste Versionen: reproduzierbare Installation, keine Überraschungen durch
+/// neue CUDA-Releases mit höheren Treiberanforderungen.
+pub const CUDA_WHEELS: &[PinnedWheel] = &[
+    PinnedWheel { package: "nvidia-cuda-runtime-cu12", version: "12.9.79", sha256: "25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3" },
+    PinnedWheel { package: "nvidia-cublas-cu12", version: "12.9.3.13", sha256: "d7d51055f161b317c7105ddaae90e71eda059026074ffef93cf7cde2886bfe72" },
+    PinnedWheel { package: "nvidia-curand-cu12", version: "10.3.10.19", sha256: "49b274db4780d421bd2ccd362e1415c13887c53c214f0d4b761752b8f9f6aa1e" },
+    PinnedWheel { package: "nvidia-cudnn-cu12", version: "9.29.0.40", sha256: "d9b9184290e7f9997bcd7ccaef4e992f7f736e0717755bbd6002afac611e97aa" },
+    PinnedWheel { package: "nvidia-cuda-nvrtc-cu12", version: "12.9.86", sha256: "210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4" },
 ];
+
+/// Dateiname und SHA-256 des ONNX-Runtime-Archivs.
+pub fn ort_archive(flavor: Flavor) -> (String, &'static str) {
+    match flavor {
+        Flavor::Cuda => (
+            format!("onnxruntime-linux-x64-gpu_cuda12-{ORT_VERSION}.tgz"),
+            "78d4893569fb3a9ed61cb860a89241133c33e09b08d25043a1b6e72bd918099b",
+        ),
+        Flavor::Cpu => (
+            format!("onnxruntime-linux-x64-{ORT_VERSION}.tgz"),
+            "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503",
+        ),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flavor {
@@ -40,8 +64,6 @@ impl Flavor {
 #[derive(Debug, Clone, Copy)]
 pub struct SetupOptions {
     pub flavor: Flavor,
-    /// Zusätzlich TensorRT 10 laden (~1,5 GB, schnellste Inferenz).
-    pub tensorrt: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -73,15 +95,6 @@ pub fn pick_wheel(json: &serde_json::Value) -> Option<WheelFile> {
             sha256: u["digests"]["sha256"].as_str()?.to_string(),
         })
     })
-}
-
-fn version_key(v: &str) -> Vec<u64> {
-    v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap_or(0)).collect()
-}
-
-/// Höchste Version mit dem gegebenen Präfix (numerisch verglichen).
-pub fn pick_version<'a>(versions: impl Iterator<Item = &'a str>, prefix: &str) -> Option<String> {
-    versions.filter(|v| v.starts_with(prefix)).max_by_key(|v| version_key(v)).map(str::to_string)
 }
 
 pub(crate) fn agent() -> ureq::Agent {
@@ -199,39 +212,30 @@ pub fn install(opts: SetupOptions, progress: &dyn Fn(SetupEvent)) -> Result<()> 
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
 
-    let ort_name = match opts.flavor {
-        Flavor::Cuda => format!("onnxruntime-linux-x64-gpu_cuda12-{ORT_VERSION}.tgz"),
-        Flavor::Cpu => format!("onnxruntime-linux-x64-{ORT_VERSION}.tgz"),
-    };
+    let (ort_name, ort_sha) = ort_archive(opts.flavor);
     progress(SetupEvent::Step(format!("ONNX Runtime {ORT_VERSION} laden")));
     let tgz = downloads.join(&ort_name);
-    if !tgz.exists() {
+    if !tgz.exists() || sha256_file(&tgz).ok().as_deref() != Some(ort_sha) {
         let url = format!("https://github.com/microsoft/onnxruntime/releases/download/v{ORT_VERSION}/{ort_name}");
-        download(&url, &tgz, None, progress)?;
+        download(&url, &tgz, Some(ort_sha), progress)?;
     }
     extract_ort(&tgz, &staging).context("ONNX Runtime entpacken")?;
 
     if opts.flavor == Flavor::Cuda {
-        let mut packages: Vec<(String, Option<String>)> =
-            CUDA_WHEELS.iter().map(|p| (p.to_string(), None)).collect();
-        if opts.tensorrt {
-            let json = pypi_json("tensorrt-cu12-libs", None)?;
-            let releases = json["releases"].as_object().ok_or_else(|| anyhow!("PyPI-Antwort ohne Releases"))?;
-            let v = pick_version(releases.keys().map(String::as_str), "10.")
-                .ok_or_else(|| anyhow!("keine TensorRT-10-Version gefunden"))?;
-            packages.push(("tensorrt-cu12-libs".into(), Some(v)));
-        }
-        for (pkg, version) in packages {
-            progress(SetupEvent::Step(format!("{pkg} laden")));
-            let json = pypi_json(&pkg, version.as_deref())?;
-            let wheel = pick_wheel(&json).ok_or_else(|| anyhow!("kein Linux-Wheel für {pkg}"))?;
-            let file = downloads.join(&wheel.filename);
-            if !file.exists() {
-                download(&wheel.url, &file, Some(&wheel.sha256), progress)?;
+        for w in CUDA_WHEELS {
+            progress(SetupEvent::Step(format!("{} {} laden", w.package, w.version)));
+            let json = pypi_json(w.package, Some(w.version))?;
+            let wheel = pick_wheel(&json).ok_or_else(|| anyhow!("kein Linux-Wheel für {}", w.package))?;
+            if !wheel.sha256.eq_ignore_ascii_case(w.sha256) {
+                bail!("{} {}: PyPI meldet eine andere Prüfsumme als erwartet – Abbruch", w.package, w.version);
             }
-            let n = extract_wheel_libs(&file, &staging).with_context(|| format!("{pkg} entpacken"))?;
+            let file = downloads.join(&wheel.filename);
+            if !file.exists() || sha256_file(&file).ok().as_deref() != Some(w.sha256) {
+                download(&wheel.url, &file, Some(w.sha256), progress)?;
+            }
+            let n = extract_wheel_libs(&file, &staging).with_context(|| format!("{} entpacken", w.package))?;
             if n == 0 {
-                bail!("{pkg} enthielt keine Bibliotheken");
+                bail!("{} enthielt keine Bibliotheken", w.package);
             }
             let _ = std::fs::remove_file(&file);
         }

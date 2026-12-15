@@ -14,13 +14,6 @@ fn picks_manylinux_x86_64_wheel() {
 }
 
 #[test]
-fn picks_highest_version_with_prefix() {
-    let versions = ["10.9.0.34", "10.14.1.48", "10.2.0", "11.5.0.63", "10.14.1.48.post1"];
-    assert_eq!(setup::pick_version(versions.iter().copied(), "10."), Some("10.14.1.48.post1".to_string()));
-    assert_eq!(setup::pick_version(versions.iter().copied(), "9."), None);
-}
-
-#[test]
 fn cache_name_changes_with_params() {
     let a = catalog::cache_name("general", 0.5, &BuildOptions { fp16: true, downscale2x: true });
     let b = catalog::cache_name("general", 0.6, &BuildOptions { fp16: true, downscale2x: true });
@@ -52,4 +45,16 @@ fn downscale_only_when_model_supersamples() {
     assert!(!catalog::wants_downscale(4, 3.0)); // 720p → 4K
     assert!(!catalog::wants_downscale(2, 2.0)); // natives 2×-Modell
     assert!(catalog::wants_downscale(4, 1.5));
+}
+
+#[test]
+fn runtime_downloads_are_pinned_with_hashes() {
+    let hex = |s: &str| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit());
+    for w in setup::CUDA_WHEELS {
+        assert!(!w.version.is_empty() && hex(w.sha256), "{}", w.package);
+    }
+    for f in [setup::Flavor::Cuda, setup::Flavor::Cpu] {
+        let (name, sha) = setup::ort_archive(f);
+        assert!(name.ends_with(".tgz") && hex(sha), "{name}");
+    }
 }

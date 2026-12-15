@@ -159,7 +159,7 @@ impl App {
                 let _ = tx.send(Msg::Setup(e));
                 ctx2.request_repaint();
             };
-            let res = setup::install(SetupOptions { flavor: Flavor::Cuda, tensorrt: false }, &send)
+            let res = setup::install(SetupOptions { flavor: Flavor::Cuda }, &send)
                 .and_then(|_| catalog::download_all(&send));
             let _ = tx.send(Msg::Finished(res.map_err(|e| format!("{e:#}"))));
         });

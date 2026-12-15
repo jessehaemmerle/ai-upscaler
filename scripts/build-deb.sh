@@ -24,7 +24,7 @@ Section: video
 Priority: optional
 Architecture: amd64
 Installed-Size: ${size}
-Depends: ffmpeg, libc6 (>= ${glibc}), libgl1, libegl1, libxkbcommon-x11-0
+Depends: ffmpeg (>= 7:5.1), libc6 (>= ${glibc}), libgl1, libegl1, libxkbcommon-x11-0
 Recommends: xdg-desktop-portal
 Maintainer: Jesse Hämmerle
 Description: KI-Video-Upscaler (1080p zu 4K) mit Real-ESRGAN

@@ -148,6 +148,7 @@ pub struct Plan {
 }
 
 pub fn plan(job: &Job) -> Result<Plan> {
+    ffmpeg::check_version()?;
     let info = probe::probe(&job.input)?;
     if info.color.hdr {
         bail!("HDR-Videos (PQ/HLG) werden nicht unterstützt – das Ergebnis hätte falsche Farben");

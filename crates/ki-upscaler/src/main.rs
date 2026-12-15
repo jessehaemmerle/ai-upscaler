@@ -26,9 +26,6 @@ enum Cmd {
         /// Nur CPU-Laufzeit (zum Testen ohne NVIDIA-GPU)
         #[arg(long)]
         cpu: bool,
-        /// Zusätzlich TensorRT 10 laden (~1,5 GB, schnellste Inferenz)
-        #[arg(long)]
-        tensorrt: bool,
     },
     /// Verfügbare KI-Modelle anzeigen
     Models,
@@ -205,13 +202,13 @@ fn cmd_info(input: &Path, target_box: (u32, u32)) -> Result<()> {
 fn run() -> Result<i32> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Setup { cpu, tensorrt } => {
+        Cmd::Setup { cpu } => {
             let flavor = if cpu { Flavor::Cpu } else { Flavor::Cuda };
             eprintln!("Installiere nach {}", upscaler_core::paths::data_dir().display());
             if flavor == Flavor::Cuda {
-                eprintln!("Lädt ca. {} GB (ONNX Runtime, cuDNN, cuBLAS …). Nur der NVIDIA-Treiber muss installiert sein.", if tensorrt { "3,5" } else { "2" });
+                eprintln!("Lädt ca. 2 GB (ONNX Runtime, cuDNN, cuBLAS …). Nur der NVIDIA-Treiber muss installiert sein.");
             }
-            setup::install(SetupOptions { flavor, tensorrt }, &print_setup)?;
+            setup::install(SetupOptions { flavor }, &print_setup)?;
             catalog::download_all(&print_setup)?;
             eprintln!("\r\x1b[K✓ Einrichtung abgeschlossen.");
             Ok(0)

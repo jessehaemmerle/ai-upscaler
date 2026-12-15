@@ -51,3 +51,31 @@ fn probe_reports_missing_file() {
     let err = probe::probe(std::path::Path::new("/nonexistent/x.mkv")).unwrap_err();
     assert!(format!("{err:#}").contains("x.mkv"));
 }
+
+#[test]
+fn parses_ffmpeg_version() {
+    use upscaler_core::ffmpeg::parse_version;
+    assert_eq!(parse_version("ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023"), Some((6, 1)));
+    assert_eq!(parse_version("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright"), Some((4, 4)));
+    assert_eq!(parse_version("ffmpeg version n7.1 Copyright"), Some((7, 1)));
+    assert_eq!(parse_version("ffmpeg version N-112345-gabcdef Copyright"), None); // Git-Build: unbekannt
+}
+
+#[test]
+fn installed_ffmpeg_is_supported() {
+    upscaler_core::ffmpeg::check_version().unwrap();
+}
+
+#[test]
+fn detects_interlaced_source_and_deinterlaces() {
+    let v = common::test_video(
+        "probe-interlaced.mkv", 320, 180, 1.0, "25", 0,
+        &["-flags", "+ildct+ilme", "-x264-params", "tff=1", "-field_order", "tt"],
+    );
+    let info = probe::probe(&v).unwrap();
+    assert!(info.interlaced, "Halbbildquelle nicht erkannt");
+    let args = upscaler_core::ffmpeg::decoder_args(&v, &info, &Default::default(), None, None).join(" ");
+    assert!(args.contains("bwdif"), "{args}");
+    let p = common::test_video("probe.mkv", 320, 180, 2.0, "25", 2, &[]);
+    assert!(!probe::probe(&p).unwrap().interlaced);
+}

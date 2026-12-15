@@ -36,6 +36,8 @@ pub struct MediaInfo {
     pub color: ColorInfo,
     pub audio_streams: usize,
     pub subtitle_streams: usize,
+    /// Halbbildmaterial (field_order tt/bb/tb/bt)
+    pub interlaced: bool,
     /// Codec je Untertitelspur (Reihenfolge wie in der Datei)
     pub subtitle_codecs: Vec<String>,
 }
@@ -137,6 +139,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         color: resolve_color(video, height),
         audio_streams: streams.iter().filter(|s| kind(s) == "audio").count(),
         subtitle_streams: streams.iter().filter(|s| kind(s) == "subtitle").count(),
+        interlaced: matches!(str_of(video, "field_order"), Some("tt" | "bb" | "tb" | "bt")),
         subtitle_codecs: streams
             .iter()
             .filter(|s| kind(s) == "subtitle")

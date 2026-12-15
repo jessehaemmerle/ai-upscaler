@@ -23,6 +23,31 @@ pub fn ffprobe_bin() -> std::ffi::OsString {
     std::env::var_os("KI_UPSCALER_FFPROBE").filter(|v| !v.is_empty()).unwrap_or_else(|| "ffprobe".into())
 }
 
+/// Liest „major.minor“ aus der ersten Zeile von `ffmpeg -version`.
+pub fn parse_version(first_line: &str) -> Option<(u32, u32)> {
+    let v = first_line.split_whitespace().nth(2)?;
+    let v = v.trim_start_matches('n');
+    let mut parts = v.split(|c: char| !c.is_ascii_digit());
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    Some((major, minor))
+}
+
+/// Mindestens ffmpeg 5.1 (für `-fps_mode`); Git-Builds unbekannter Version werden akzeptiert.
+pub fn check_version() -> anyhow::Result<()> {
+    let out = std::process::Command::new(ffmpeg_bin())
+        .arg("-version")
+        .output()
+        .map_err(|_| anyhow::anyhow!("ffmpeg nicht gefunden – bitte installieren (sudo apt install ffmpeg)"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if let Some((major, minor)) = parse_version(text.lines().next().unwrap_or("")) {
+        if (major, minor) < (5, 1) {
+            anyhow::bail!("ffmpeg {major}.{minor} ist zu alt – mindestens 5.1 nötig (Ubuntu 24.04 oder neuer)");
+        }
+    }
+    Ok(())
+}
+
 fn s(v: &str) -> String {
     v.to_string()
 }
@@ -30,6 +55,10 @@ fn s(v: &str) -> String {
 /// Dekoder: liefert Bilder als rgb48le mit konstanter Bildrate auf stdout.
 pub fn decoder_args(input: &Path, info: &MediaInfo, pre: &Prefilter, seek: Option<f64>, frames: Option<u64>) -> Vec<String> {
     let mut filters = Vec::new();
+    if info.interlaced {
+        // Halbbilder (z. B. 1080i-TV-Aufnahmen) vor allem anderen auflösen
+        filters.push(s("bwdif=mode=send_frame:parity=auto:deint=all"));
+    }
     if pre.deblock {
         filters.push(s("deblock=filter=strong:block=8:alpha=0.12:beta=0.07"));
     }
